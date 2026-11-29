@@ -9,6 +9,9 @@ body{margin:0;background:#052629;color:#fff;font-family:system-ui,sans-serif;pad
 main{max-width:860px;margin:auto;display:grid;gap:14px}
 input,button,#resultat a{font:inherit;padding:12px;border-radius:8px;border:1px solid #7fcfc8;background:#0b4448;color:#fff}
 button:disabled{opacity:.4}
+fieldset{display:grid;gap:10px;border:1px solid #7fcfc8;border-radius:8px}
+label{display:grid;gap:4px}label:has([type=checkbox]){display:flex;gap:8px}
+textarea{font:inherit;padding:10px;border-radius:8px;background:#0b4448;color:#fff}
 canvas,#resultat video{display:block;max-width:100%;max-height:70vh;margin:auto;background:#000}
 #resultat a{display:block;text-align:center;margin-top:10px}
 </style>
@@ -17,9 +20,23 @@ canvas,#resultat video{display:block;max-width:100%;max-height:70vh;margin:auto;
 <main>
 <h1>Hack N Heal</h1>
 <input type="file" id="fichier" accept="video/*" aria-label="Votre vidéo">
+<fieldset><legend>Bande défilante</legend>
+<label><input type="checkbox" id="avec" checked> Activer la bande</label>
+<label>Texte (une information par ligne)<textarea id="msg" rows="3">Bienvenue à Hack N Heal
+Innover pour la santé</textarea></label>
+<label>Vitesse<input type="range" id="vit" min="40" max="350" value="130"></label>
+<label>Apparaît à la seconde<input type="number" id="a" min="0" value="3"></label>
+<label>Durée en secondes (0 = jusqu’à la fin)<input type="number" id="dur" min="0" value="0"></label>
+</fieldset>
+<fieldset><legend>Montage</legend>
+<label>Début de la vidéo (seconde)<input type="number" id="deb" min="0" value="0"></label>
+<label>Fin de la vidéo (0 = entière)<input type="number" id="lim" min="0" value="0"></label>
+<label><input type="checkbox" id="libre" checked> Logo et bande hors de l’image (rien n’est caché)</label>
+</fieldset>
 <canvas id="c" width="1280" height="720"></canvas>
 <button id="apercu" disabled>Aperçu</button>
 <button id="exporter" disabled>Créer la vidéo finale</button>
+<button id="bascule" disabled>Afficher ou masquer la bande</button>
 <button id="stop" disabled>Arrêter</button>
 <p id="etat" role="status">Choisissez une vidéo.</p>
 <div id="resultat"></div>
@@ -74,26 +91,75 @@ function jingle(){
     o.connect(g).connect(maitre);o.start(t);o.stop(t+2.6);sons.push(o);});
 }
 function intro(t){evenement(x,W,H,t);}
+let force=null,vis=0,decal=0,avant=0,voulu=false;
+const num=i=>Math.max(0,Number($(i).value)||0);
+function souffle(duree,vol,haut){
+  const n=ac.sampleRate*duree|0,b=ac.createBuffer(1,n,ac.sampleRate),p=b.getChannelData(0);
+  for(let i=0;i<n;i++)p[i]=(Math.random()*2-1)*Math.sin(Math.PI*i/n)**2;
+  const o=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain(),t=ac.currentTime;
+  o.buffer=b;f.type='bandpass';f.frequency.setValueAtTime(haut?300:4000,t);f.frequency.exponentialRampToValueAtTime(haut?4000:300,t+duree);
+  g.gain.value=vol;o.connect(f).connect(g).connect(maitre);o.start();sons.push(o);
+}
+function ton(f1,f2,duree,vol){
+  const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+  o.frequency.setValueAtTime(f1,t);o.frequency.exponentialRampToValueAtTime(f2,t+duree);
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+duree);
+  o.connect(g).connect(maitre);o.start();o.stop(t+duree);sons.push(o);
+}
 function programme(){
-  x.fillStyle='#000';x.fillRect(0,0,W,H);
-  const r=Math.min(W/v.videoWidth,H/v.videoHeight),w=v.videoWidth*r,h=v.videoHeight*r;
-  x.drawImage(v,(W-w)/2,(H-h)/2,w,h);
-  const f=1-v.currentTime/.5;if(f>0){x.fillStyle=`rgba(0,0,0,${f})`;x.fillRect(0,0,W,H);}
+  const m=ac.currentTime,dt=Math.min(.1,m-avant);avant=m;
+  const t=v.currentTime-num('deb'),libre=$('libre').checked,actif=$('avec').checked;
+  const hautL=U*.12,hb=U*.095,y0=libre?hautL:0,bas=libre&&actif?hb:0,zone=H-y0-bas;
+  const g=x.createLinearGradient(0,0,W,H);g.addColorStop(0,'#093b3e');g.addColorStop(1,'#042224');x.fillStyle=g;x.fillRect(0,0,W,H);
+  const r=Math.min(W/v.videoWidth,zone/v.videoHeight),w=v.videoWidth*r,h=v.videoHeight*r;
+  x.drawImage(v,(W-w)/2,y0+(zone-h)/2,w,h);
+  // logo en haut à gauche
+  const e=Math.max(0,Math.min(1,(t-.4)/.8)),lw=U*.42,lh=lw*284/1610;
+  x.save();x.globalAlpha=e;x.shadowColor='#000a';x.shadowBlur=libre?0:10;
+  x.drawImage(HNH,U*.025-(1-e)*60,(hautL-lh)/2,lw,lh);x.restore();
+  // bande
+  const fin=num('dur')?num('a')+num('dur'):Infinity;
+  const cible=actif&&(force??(t>=num('a')&&t<fin));
+  if(cible!==voulu){voulu=cible;souffle(.5,.25,cible);if(cible){ton(880,1320,.25,.08);decal=0;}}
+  vis+=((cible?1:0)-vis)*Math.min(1,dt*7);
+  if(vis>.01){
+    const y=H-hb*vis,et=U*.23,taille=hb*.46;
+    x.fillStyle='#0b565b';x.fillRect(0,y,W,hb);x.fillStyle='#7ff3e8';x.fillRect(0,y,W*Math.min(1,vis*1.1),U*.006);
+    const texte=$('msg').value.split('\n').filter(l=>l.trim()).join('     ◆     ');
+    x.save();x.beginPath();x.rect(et,y,W-et,hb);x.clip();x.font=`600 ${taille}px system-ui,sans-serif`;x.textBaseline='middle';x.fillStyle='#fff';
+    const long=x.measureText(texte).width;decal+=num('vit')*U/720*dt;
+    if(decal>W-et+long)decal=0;
+    x.fillText(texte,W-decal,y+hb*.53);x.restore();
+    x.fillStyle='#062f32';x.fillRect(0,y,et,hb);x.drawImage(HNH,0,0,380,284,(et-hb*.9)/2,y+hb*.16,hb*.9,hb*.67);
+  }
+  // volet d'ouverture
+  const o=t/.8;if(o<1){const q=o*o*(3-2*o);['#7ff3e8','#093b3e'].forEach((col,i)=>{x.fillStyle=col;const px=W*1.3*Math.min(1,q*(1+i*0)+ (i?0:.08));x.beginPath();x.moveTo(px,0);x.lineTo(W*1.4+px,0);x.lineTo(W*1.4+px,H);x.lineTo(px-W*.25,H);x.fill();});}
+  // fondu de fin
+  const reste=(num('lim')||v.duration)-v.currentTime;
+  if(reste<.7){x.fillStyle=`rgba(0,0,0,${Math.min(1,1-reste/.7)})`;x.fillRect(0,0,W,H);}
+  gainVideo.gain.value=Math.max(0,Math.min(1,t/.6,reste/.7));
 }
 function boucle(){
   const maintenant=ac.currentTime;
   if(phase==='intro'){
     const t=maintenant-debut; intro(Math.min(t,INTRO));
-    if(t>=INTRO){phase='lancement';v.currentTime=0;gainVideo.gain.value=1;
+    if(t>=INTRO){phase='lancement';v.currentTime=num('deb');avant=maintenant;souffle(.8,.4,true);ton(110,35,1,.5);
       v.play().then(()=>{if(phase==='lancement')phase='video';}).catch(()=>{arreter();dire('Lecture bloquée. Appuyez de nouveau sur le bouton.');});}
   }else if(phase==='video'){
     programme();
-    if(v.ended){terminer();return;}
+    if(v.ended||(num('lim')&&v.currentTime>=num('lim'))){v.pause();phase='fin';finDebut=maintenant;souffle(1,.35,false);ton(392,392,2.5,.12);ton(588,588,2.5,.08);}
+  }else if(phase==='fin'){
+    const t=maintenant-finDebut;evenement(x,W,H,Math.min(5.3,1.8+t));
+    const f=Math.max(1-t/.5,(t-3)/.7);if(f>0){x.fillStyle=`rgba(0,0,0,${Math.min(1,f)})`;x.fillRect(0,0,W,H);}
+    if(t>=3.7){terminer();return;}
   }
   raf=requestAnimationFrame(boucle);
 }
 async function lancer(enregistrer){
   arreter(); audio(); await ac.resume();
+  const deb=num('deb'),lim=num('lim');
+  if(deb>=v.duration||(lim&&lim<=deb))return dire('Vérifiez les secondes de début et de fin.');
+  force=null;voulu=false;vis=0;decal=0;
   gainVideo.gain.value=0;
   try{await v.play();v.pause();v.currentTime=0;}catch(e){return dire('Impossible de lire cette vidéo.');}
   occupe(true);
@@ -118,7 +184,7 @@ async function lancer(enregistrer){
   jingle(); debut=ac.currentTime; phase='intro'; boucle();
 }
 function occupe(o){
-  ['apercu','exporter','fichier'].forEach(i=>$(i).disabled=o); $('stop').disabled=!o;
+  ['apercu','exporter','fichier'].forEach(i=>$(i).disabled=o); $('stop').disabled=$('bascule').disabled=!o;
 }
 function terminer(){
   if(rec&&rec.state!=='inactive')rec.stop(); else dire('Aperçu terminé.');
@@ -133,6 +199,7 @@ function arreter(){
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden&&phase){arreter();dire('Interrompu car la page a été quittée. Relancez la création.');}
 });
+$('bascule').onclick=()=>{force=!voulu;};
 $('apercu').onclick=()=>lancer(false);
 $('exporter').onclick=()=>lancer(true);
 $('stop').onclick=()=>{arreter();dire('Arrêté.');};
